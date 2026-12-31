@@ -1,0 +1,35 @@
+# Copyright (C) 2026 Eugenio BAYE
+#
+# Run tests/hardware.sh of rva23-rust-bootstrap on a RISC-V board with RVA23.
+# The board belongs to Cloud-V (https://cloud-v.co). It is shared, so this repository has no secret.
+name: RVA23 hardware
+run-name: Test ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit, branch or tag of rva23-rust-bootstrap to test
+        default: main
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  hardware:
+    runs-on: [self-hosted, milkv-jupiter2]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Eugenio-BAYE/rva23-rust-bootstrap
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Show the tested commit
+        run: git log -1 --format='%H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install the tools that download the sources of Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils
+      - run: tests/hardware.sh
