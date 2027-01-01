@@ -10,3 +10,7 @@ The tests are in a separate repository because the application of Cloud-V needs 
 2. Click `Run workflow`, and give a commit, a branch or a tag of `rva23-rust-bootstrap`.
 
 The workflow only downloads this commit and runs `tests/hardware.sh`. The result must end with `ALL OK`.
+
+## License
+
+GNU General Public License, version 3 or later: see [`LICENSE`](LICENSE).
