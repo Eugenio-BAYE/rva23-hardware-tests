@@ -1,0 +1,112 @@
+# Copyright (C) 2026 Eugenio BAYE
+#
+# The proof that rustc makes itself, on the board: tests/proof.sh of rva23-rust-bootstrap.
+# The board is shared, so the work is in jobs of about one hour. Between two jobs, the board is
+# free for the other projects. Each job continues with the files that the one before saved.
+name: proof
+run-name: Proof of ${{ inputs.commit }}, turns ${{ inputs.turns }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit of rva23-rust-bootstrap, the same one until the end of the proof
+        required: true
+      turns:
+        description: The list of the jobs. One is enough to measure the time and the memory
+        default: "[1]"
+        required: true
+      earlier_run:
+        description: The number of an earlier run, to continue with its files. Empty to start from seed
+        required: false
+
+permissions:
+  contents: read
+  actions: read # to get the files of an earlier run
+
+concurrency:
+  group: proof
+
+jobs:
+  proof:
+    name: turn ${{ matrix.turn }}
+    runs-on: [self-hosted, milkv-jupiter2]
+    timeout-minutes: 120
+    strategy:
+      # One job at a time, in this order. If one fails, the next ones do not start
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        turn: ${{ fromJSON(inputs.turns) }}
+    env:
+      # The same directory in each job, because rustc writes it in its files
+      PROOF: ${{ github.workspace }}/proof
+      HAS_FILES: ${{ matrix.turn > 1 || inputs.earlier_run != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Eugenio-BAYE/rva23-rust-bootstrap
+          ref: ${{ inputs.commit }}
+          path: bootstrap
+          persist-credentials: false
+      - name: Install the tools for the sources and the files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils zstd patch make
+      - name: Get the files of the turn before
+        if: env.HAS_FILES == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: saved
+          run-id: ${{ matrix.turn == 1 && inputs.earlier_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack them
+        if: env.HAS_FILES == 'true'
+        run: |
+          mkdir "$PROOF"
+          tar xf saved/files.tar.zst -C "$PROOF"
+          rm saved/files.tar.zst
+      - name: Continue the proof
+        id: proof
+        run: |
+          if [ -e "$PROOF/done/same_rustc" ]; then echo "finished before"; exit; fi
+          free -m; df -h .; nproc
+          cat /sys/fs/cgroup/{memory.max,cpu.max} || true
+          # A large crate needs about 2 GB
+          available_gb=$(awk '/^MemAvailable/ { print int($2 / 1024 / 1024) }' /proc/meminfo)
+          jobs=$((available_gb / 2))
+          [ $jobs -le "$(nproc)" ] || jobs=$(nproc)
+          [ $jobs -ge 1 ] || jobs=1
+          echo "$jobs crates at the same time"
+          # No new crate after 45 minutes. The longest one then has the time to finish
+          result=0
+          STOP_AT=$((EPOCHSECONDS + 45 * 60)) JOBS=$jobs \
+            timeout 95m bootstrap/tests/proof.sh "$PROOF" || result=$?
+          free -m
+          # Also after an error, so that another run can continue
+          echo "must_save=yes" >> "$GITHUB_OUTPUT"
+          no_more_time=75
+          [ $result = 0 ] || [ $result = $no_more_time ] || exit $result
+      - name: Pack the files
+        if: always() && steps.proof.outputs.must_save == 'yes'
+        run: |
+          rm -rf "$PROOF/sources"
+          mkdir -p saved
+          tar --zstd -cf saved/files.tar.zst -C "$PROOF" .
+          ls -lh saved
+      - name: Save them for the next turn
+        if: always() && steps.proof.outputs.must_save == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: saved/files.tar.zst
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: Say if the proof is finished
+        if: always()
+        run: |
+          if [ -e "$PROOF/done/same_rustc" ]; then text="ALL OK: rustc makes itself"; else text="Not finished: start again with earlier_run"; fi
+          echo "$text" | tee -a "$GITHUB_STEP_SUMMARY"
