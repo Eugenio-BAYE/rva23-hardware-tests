@@ -1,0 +1,46 @@
+# Copyright (C) 2026 Eugenio BAYE
+#
+# Run a program with threads many times on the board, to find a crash that does not always happen.
+name: threads
+run-name: Threads of ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit, branch or tag of rva23-rust-bootstrap to test
+        default: main
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  threads:
+    runs-on: [self-hosted, milkv-jupiter2]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Eugenio-BAYE/rva23-rust-bootstrap
+          ref: ${{ inputs.commit }}
+          path: bootstrap
+          persist-credentials: false
+      - name: Install gdb and the tools that download the sources of Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils gdb
+      - run: ./threads.sh bootstrap result
+      - name: Keep the program, to read its instructions
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: threads
+          path: |
+            result/threads
+            result/gdb.txt
+            result/errors.txt
+          retention-days: 7
